@@ -1,0 +1,481 @@
+{{define "start"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Current</title><link rel="stylesheet" href="/current/style.css"><script src="/current/refresh.js" defer></script></head>
+<body><aside class="sidebar"><a class="brand" href="/current/dashboard">current</a>
+<nav aria-label="Queue and job pages">
+<a href="/current/dashboard" {{if eq .Title "Dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+<a href="/current/monitoring" {{if eq .Title "Monitoring"}}aria-current="page"{{end}}>Monitoring</a>
+<a href="/current/jobs/recent" {{if eq .Title "Recent jobs"}}aria-current="page"{{end}}>Recent jobs</a>
+<a href="/current/pending" {{if eq .Title "Pending"}}aria-current="page"{{end}}>Pending</a>
+<a href="/current/processing" {{if eq .Title "Open attempts"}}aria-current="page"{{end}}>Processing</a>
+<a href="/current/jobs/completed" {{if eq .Title "Completed"}}aria-current="page"{{end}}>Completed</a>
+<a href="/current/jobs/silenced" {{if eq .Title "Silenced"}}aria-current="page"{{end}}>Silenced</a>
+<a href="/current/jobs/failed" {{if eq .Title "Failed"}}aria-current="page"{{end}}>Failed</a>
+<a href="/current/queues" {{if eq .Title "Queues"}}aria-current="page"{{end}}>Queues</a>
+<a href="/current/metrics" {{if eq .Title "Metrics"}}aria-current="page"{{end}}>Metrics</a>
+<a href="/current/batches" {{if eq .Title "Batches"}}aria-current="page"{{end}}>Batches</a>
+{{if .AsyncEnabled}}<a href="/current/telemetry">Telemetry</a>{{end}}
+{{if .NativeEnabled}}<a href="/current/supervisors" {{if eq .Title "Supervisors"}}aria-current="page"{{end}}>Supervisors</a>{{end}}
+<a href="/current/schedule" {{if eq .Title "Schedule"}}aria-current="page"{{end}}>Schedule</a>
+{{if .MaintenanceEnabled}}<a href="/current/maintenance" {{if eq .Title "Maintenance"}}aria-current="page"{{end}}>Maintenance</a>{{end}}
+{{if .Workflows}}<a href="/current/workflows" {{if eq .Title "Workflows"}}aria-current="page"{{end}}>Workflows</a>{{end}}
+</nav></aside>
+<div class="workspace">
+{{if or .Webhooks .Broadcasts}}<header><nav aria-label="Current workspaces">
+<a href="/current/dashboard" {{if eq .ActivityArea ""}}aria-current="page"{{end}}>Queue &amp; Jobs</a>
+{{if .Webhooks}}<a href="/current/webhooks/dashboard" {{if eq .ActivityArea "Webhooks"}}aria-current="page"{{end}}>Webhooks</a>{{end}}
+{{if .Broadcasts}}<a href="/current/broadcasts/dashboard" {{if eq .ActivityArea "Broadcasts"}}aria-current="page"{{end}}>Broadcasts</a>{{end}}
+</nav></header>{{end}}
+<main><div class="page-heading"><h1>{{.Title}}</h1><div class="page-controls">
+<label class="refresh">Theme <select id="current-theme">
+<option value="system">System</option><option value="dark" selected>Dark</option><option value="light">Light</option>
+</select></label>
+{{if .Live}}<label class="refresh">Refresh <select id="current-refresh">
+<option value="0">Pause</option><option value="5" selected>5 seconds</option><option value="15">15 seconds</option>
+<option value="30">30 seconds</option><option value="60">60 seconds</option></select></label>{{end}}</div></div>{{end}}
+{{define "end"}}</main></div></body></html>{{end}}
+{{define "jobs"}}{{template "start" .}}
+{{if and .MonitoredEnabled (eq .Title "Monitoring")}}<nav class="subnav"><a href="/current/monitoring/tags">Monitored tags</a></nav>{{end}}
+<form action="{{.Filters.Path}}" class="filters">
+<label>Queue <input name="queue" value="{{.Filters.Queue}}" placeholder="Any queue" maxlength="3232"></label>
+<label>Job <input name="job" value="{{.Filters.JobName}}" placeholder="Exact job name" maxlength="200"></label>
+<label>Observed <select name="window">
+{{range .Windows}}<option value="{{.Value}}" {{if eq $.Filters.Window .Value}}selected{{end}}>{{.Label}}</option>{{end}}
+</select></label>
+<button type="submit">Filter</button><a class="reset" href="{{.Filters.Path}}">Clear</a>
+<details class="more-filters" {{if or .Filters.From .Filters.To .Filters.Query .Filters.Connection .Filters.Tag .Filters.JobID .Filters.Failure (and .Filters.Outcome (not .Filters.Fixed))}}open{{end}}>
+<summary>More filters</summary><div class="filter-fields">
+<label>From (UTC) <input type="datetime-local" name="from" value="{{.Filters.From}}"></label>
+<label>To (UTC) <input type="datetime-local" name="to" value="{{.Filters.To}}"></label>
+<label>Search <input name="q" type="search" value="{{.Filters.Query}}" placeholder="Job name, ID or queue" maxlength="200"></label>
+<label>Connection <input name="connection" value="{{.Filters.Connection}}" placeholder="Any connection" maxlength="100"></label>
+<label>Job ID <input name="job_id" value="{{.Filters.JobID}}" placeholder="Exact job ID" maxlength="100"></label>
+<label>Tag <input name="tag" value="{{.Filters.Tag}}" placeholder="Any tag" maxlength="120"></label>
+{{if or (not .Filters.Fixed) (eq .Filters.Outcome "failed")}}<label>Exception <input name="failure" value="{{.Filters.Failure}}" placeholder="Any failure type" maxlength="200"></label>{{end}}
+{{if not .Filters.Fixed}}<label>Outcome <select name="outcome">
+<option value="">Any outcome</option>
+{{range .Outcomes}}<option value="{{.Value}}" {{if eq $.Filters.Outcome .Value}}selected{{end}}>{{.Label}}</option>{{end}}
+</select></label>{{end}}
+</div></details>
+</form>
+{{if .QueueFilters}}<div class="queue-filters" aria-label="Queue filters">{{range .QueueFilters}}<a class="badge" href="{{.Value}}" aria-label="Remove queue {{.Label}}">{{.Label}} ×</a>{{end}}</div>{{end}}
+<div class="panel table"><table><thead><tr><th>Job</th><th>Queue</th><th>Outcome</th><th>Duration</th><th>Observed</th></tr></thead><tbody>
+{{range .Attempts}}<tr><td><a href="/current/jobs/{{.JobID}}">{{.Name}}</a><small>{{.JobID}}</small></td><td>{{.Queue}}</td><td><span class="badge {{.Outcome}}">{{.Outcome}}</span></td><td>{{.Duration}} ms</td><td>{{stamp .Observed}}</td></tr>
+{{else}}<tr><td colspan="5">No matching observations.</td></tr>{{end}}</tbody></table></div>
+{{if or .FirstURL .NextURL}}<nav class="pagination" aria-label="Job history pages">
+{{if .FirstURL}}<a href="{{.FirstURL}}">Latest jobs</a>{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}" rel="next">Older jobs →</a>{{end}}
+</nav>{{end}}
+{{template "end" .}}{{end}}
+{{define "job"}}{{template "start" .}}
+<div id="current-live" {{if and .RetryStatus (not .Live)}}data-refresh-done{{end}}>
+{{with index .Attempts 0}}<p class="identity"><span class="badge {{.Outcome}}">{{.Outcome}}</span> {{.JobID}} · {{.Connection}} / {{.Queue}}</p>{{end}}
+{{if .RetryStatus}}<p role="status">{{.RetryStatus}}</p>{{end}}
+{{with .Running}}<section class="panel content"><h2>Attempt {{.Number}} {{if eq .Outcome "reserved"}}reserved{{else}}in progress{{end}}</h2>
+{{if .Steps}}{{template "executionMap" .}}{{else}}<p>Waiting for recorded steps.</p>{{end}}</section>{{end}}
+{{if not .Live}}{{with .Retry}}<form method="post" action="/current/jobs/{{.JobID}}/retry">
+<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
+<button type="submit">Retry job</button></form>{{end}}
+{{with .Forget}}<details class="panel"><summary>Forget failed record</summary><div class="content">
+<form method="post" action="/current/jobs/{{.JobID}}/forget">
+<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
+<button type="submit">Remove failed record</button></form></div></details>{{end}}
+{{if .ForgetToken}}{{with index .Attempts 0}}{{if eq .Outcome "failed"}}<details class="panel"><summary>Forget Current history</summary><div class="content">
+<form method="post" action="/current/jobs/{{.JobID}}/forget">
+<input type="hidden" name="_token" value="{{$.ForgetToken}}"><input type="hidden" name="history" value="{{.ID}}">
+<label><span><input required type="checkbox"> Remove captured attempts and steps</span></label>
+<button type="submit">Forget history only</button></form></div></details>{{end}}{{end}}{{end}}{{end}}
+{{if .DebugPrompt}}<details class="panel debug-prompt"><summary>Debug with AI</summary>
+<div class="content"><label>Failure prompt <textarea rows="8" readonly>{{.DebugPrompt}}</textarea></label>
+<button type="button" data-copy-prompt>Copy prompt</button><span role="status" data-copy-status></span></div></details>{{end}}
+{{if .RetryEvents}}<details class="panel"><summary>Retry requests</summary>
+<ul>{{range .RetryEvents}}<li>Requeued via Current · {{stamp .At}}{{if .AttemptID}} · <a href="?attempt={{.AttemptID}}#attempt-{{.AttemptID}}">Attempt {{.Number}}</a>{{end}}</li>{{end}}</ul></details>{{end}}
+{{if gt (len .Attempts) 1}}<details class="panel timeline"><summary>Attempt timeline</summary>
+<div class="content">
+<label data-timeline-mode hidden>Scale <select><option value="compressed">Compressed</option><option value="clock">Actual time</option></select></label>
+<ol class="attempt-bars" reversed>{{range .Attempts}}<li data-start="{{.Started}}" data-end="{{.Observed}}">
+<a href="#attempt-{{.ID}}">Attempt {{.Number}}</a> <span class="badge {{.Outcome}}">{{.Outcome}}</span>
+<span class="timeline-track" aria-hidden="true"><span class="timeline-bar {{.Outcome}}"></span></span>
+<time>{{stamp .Observed}}</time>
+</li>{{end}}</ol></div></details>{{end}}
+<h2>Attempt history</h2>
+{{range $attempt := .Attempts}}<details class="panel attempt" id="attempt-{{.ID}}" {{if eq .ID $.SelectedAttempt}}data-selected-attempt open{{end}}>
+<summary><strong>Attempt {{.Number}}</strong> <span class="badge {{.Outcome}}">{{.Outcome}}</span> <span class="muted">{{.Duration}} ms · {{stamp .Observed}}</span></summary>
+<div class="content">
+{{if .Steps}}{{template "executionMap" .}}
+<h3>Execution steps</h3>
+{{range $j, $step := .Steps}}<details class="step-detail" id="attempt-{{$attempt.ID}}-step-{{$j}}" {{if ne .Outcome "completed"}}open{{end}}>
+<summary>{{.Name}} <span class="muted">{{.Outcome}} · {{.Duration}} ms</span></summary><p>Observed at <code>{{.Source}}</code></p></details>{{end}}
+{{end}}
+<div class="context">
+<section aria-label="Attempt timeline"><details class="settings"><summary>Attempt timeline</summary>
+{{if .Started}}<p>Start observed <time>{{stamp .Started}}</time></p>{{end}}
+<p>Finish observed <time>{{stamp .Observed}}</time></p></details></section>
+{{if .Failure}}<section aria-label="Failure location"><h3>Failure location</h3><p><code>{{.Failure}}</code></p>
+{{if .ProviderStatus}}<p>Provider response · HTTP {{.ProviderStatus}}</p>{{end}}
+{{if .Frames}}<details><summary>Stack locations</summary><ol>{{range .Frames}}<li><code>{{.}}</code></li>{{end}}</ol></details>{{end}}
+{{ $failed := errorStep .Steps }}{{if ge $failed 0}}{{$step := index .Steps $failed}}
+<p><code>{{$step.Source}}</code></p>
+<a href="#attempt-{{$attempt.ID}}-step-{{$failed}}">Jump to observed error step</a>
+{{end}}</section>{{end}}
+</div>
+{{if .Tags}}<p>{{range .Tags}}<a class="badge" href="/current/monitoring?tag={{.}}">{{.}}</a> {{end}}</p>{{end}}
+{{if .Settings}}<details class="settings"><summary>Execution settings</summary><pre>{{.Settings}}</pre></details>{{end}}
+{{if or .Args .Metadata}}<details class="settings" open><summary>Args and metadata</summary><div class="context">
+{{if .Args}}<section><h3>Args</h3><pre>{{.Args}}</pre></section>{{end}}
+{{if .Metadata}}<section><h3>Metadata</h3><pre>{{.Metadata}}</pre></section>{{end}}
+</div></details>{{end}}</div></details>{{end}}
+{{if .SourceOutline}}<details class="panel" open><summary>Source outline</summary>
+<div class="content"><p class="muted">Calls in the job’s Handle method. This outline includes calls that may never run.</p>
+<ol>{{range .SourceOutline}}<li><code>{{.Name}}()</code> <small>Line {{.Line}}</small></li>{{end}}</ol></div></details>{{end}}
+{{if .Related}}<section class="panel table"><h2 class="table-heading">Related activity</h2>
+<table><thead><tr><th>Event</th><th>Outcome</th><th>Observed</th></tr></thead><tbody>{{range .Related}}
+<tr><td><a href="{{.URL}}">{{.Label}}</a><small>{{.Kind}}</small></td><td>{{if .Status}}{{.Status}}{{else}}{{.Result}}{{end}}</td><td>{{stamp .Observed}}</td></tr>
+{{end}}</tbody></table></section>{{end}}
+</div>{{template "end" .}}{{end}}
+{{define "executionMap"}}<section class="execution-map">
+<div class="map-heading"><h3>Execution map</h3><div class="map-controls" aria-label="Execution map controls" hidden>
+<button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+<button type="button" data-zoom="fit">Fit view</button></div></div>
+<div class="map-window"><ol class="map job-map">
+{{range $j, $step := .Steps}}<li class="node {{if ne .Outcome "completed"}}step-error{{end}}">
+{{if gt $.ID 0}}<a href="#attempt-{{$.ID}}-step-{{$j}}">{{.Name}}</a>{{else}}<strong>{{.Name}}</strong>{{end}}<span>{{.Outcome}} · {{.Duration}} ms</span></li>{{end}}
+</ol></div></section>{{end}}
+{{define "workflows"}}{{template "start" .}}
+<div class="panel table"><table><thead><tr><th>Workflow</th><th>Status</th><th>Started</th></tr></thead><tbody>
+{{range .Runs}}<tr><td><a href="/current/workflows/{{.ID}}">{{.Workflow}}</a><small>{{.ID}}</small></td><td><span class="badge {{.Status}}">{{.Status}}</span></td><td>{{.CreatedAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</td></tr>{{else}}<tr><td colspan="3">No workflows found.</td></tr>{{end}}</tbody></table></div>
+{{template "end" .}}{{end}}
+{{define "workflow"}}{{template "start" .}}
+{{with .Run}}<p class="identity"><span class="badge {{.Status}}">{{.Status}}</span> {{.ID}}</p>
+<section class="panel content"><h2>Workflow journal</h2><ol class="map">
+{{range .Steps}}<li class="node"><strong>{{if eq .Kind "step"}}{{.Name}}{{else}}{{.Kind}}{{end}}</strong>
+<span class="badge {{.Status}}">{{.Status}}</span>{{if .TimedOut}}<span>Timed out</span>{{end}}
+{{if not .WakeAt.IsZero}}<span>Wake {{.WakeAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</span>{{end}}</li>
+{{else}}<li>No journal entries yet.</li>{{end}}</ol></section>{{end}}
+{{template "end" .}}{{end}}
+{{define "dashboard"}}{{template "start" .}}
+<div id="current-live">
+{{with .Summary}}<dl class="summary-cards">
+<div><dt>Completed past minute</dt><dd>{{.CompletedMinute}}</dd></div>
+<div><dt>Completed past hour</dt><dd>{{.CompletedHour}}</dd></div>
+<div><dt>Failures past 7 days</dt><dd>{{.FailedWeek}}</dd></div>
+<div><dt>Observed worker processes</dt><dd>{{len $.Workers}}</dd></div>
+</dl>{{end}}
+
+<section class="panel table">
+<h2 class="table-heading">Observed workers <span class="badge">{{len .Workers}}</span></h2>
+<table><thead><tr><th>Process ID</th><th>Connection</th><th>Queues</th><th>Last heartbeat</th></tr></thead><tbody>
+{{range .Workers}}<tr><td><code>{{.PID}}</code></td><td>{{.Connection}}</td><td>{{range .Queues}}<span class="badge">{{.}}</span> {{end}}</td><td>{{stamp .Observed}}</td></tr>
+{{else}}<tr><td colspan="4">No worker heartbeats in the past 35 seconds.</td></tr>{{end}}
+</tbody></table>
+</section>
+<section class="panel table">
+<h2 class="table-heading">Current workload</h2>
+<table><thead><tr><th>Queue</th><th>Ready</th><th>Delayed</th><th>Reserved</th><th>Observed workers</th><th>Oldest ready job</th></tr></thead><tbody>
+{{range .Queues}}<tr>
+<td><a href="/current?connection={{.Connection}}&amp;queue={{.Queue}}">{{.Queue}}</a><small>{{.Connection}}</small></td>
+{{if .Known}}<td>{{.Sizes.Pending}}</td><td>{{.Sizes.Delayed}}</td><td>{{.Sizes.Reserved}}</td>
+{{else}}<td colspan="3" class="muted">Unavailable</td>{{end}}
+<td>{{.Workers}}</td><td>{{if .Age}}{{.Age}}{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="6">No queue routes configured.</td></tr>{{end}}
+</tbody></table>
+</section>
+</div>
+{{template "end" .}}{{end}}
+
+{{define "processing"}}{{template "start" .}}
+<div id="current-live">
+<div class="panel table">
+<table><thead><tr><th>Job</th><th>Queue</th><th>Attempt</th><th>Observation</th><th>Started</th><th>Elapsed</th></tr></thead><tbody>
+{{range .Open}}<tr>
+<td>{{.Name}}<small>{{.JobID}}</small></td><td>{{.Queue}}<small>{{.Connection}}</small></td>
+<td>{{.Number}}</td><td><span class="badge pending">{{if .Stale}}Finish not observed{{else if eq .Stage "reservation"}}Reservation observed{{else}}Start observed{{end}}</span></td>
+<td>{{stamp .Observed}}</td><td>{{.Age}}</td></tr>
+{{else}}<tr><td colspan="6">No open attempt observations.</td></tr>{{end}}
+</tbody></table>
+</div>
+<p class="muted">Tracked queue reservations and explicitly instrumented starts appear here. A missing finish does not establish worker loss.</p>
+</div>
+{{template "end" .}}{{end}}
+
+{{define "metrics"}}{{template "start" .}}
+<div id="current-live">
+<nav class="subnav" aria-label="Metrics grouping">
+<a href="/current/metrics" {{if eq .MetricGroup "Jobs"}}aria-current="page"{{end}}>Jobs</a>
+<a href="/current/metrics?group=queue" {{if eq .MetricGroup "Queues"}}aria-current="page"{{end}}>Queues</a>
+</nav>
+<div class="panel table">
+<form class="metrics-filters" action="/current/metrics">
+{{if eq .MetricGroup "Queues"}}<input type="hidden" name="group" value="queue">{{end}}
+{{if .MetricDetail}}<input type="hidden" name="name" value="{{.MetricDetail}}">{{end}}
+<label>Observed <select name="window"><option value="1h">Last hour</option>
+<option value="24h" {{if eq .MetricWindow "24h"}}selected{{end}}>Last 24 hours</option>
+<option value="7d" {{if eq .MetricWindow "7d"}}selected{{end}}>Last 7 days</option>
+</select></label><button type="submit">Filter</button></form>
+<table><thead><tr><th>{{.MetricGroup}}</th><th>Attempts</th><th>Succeeded</th><th>Failed</th><th>Retrying</th><th>Mean duration</th></tr></thead><tbody>
+{{range .Metrics}}<tr><td><a href="{{.URL}}">{{.Name}}</a></td><td>{{.Attempts}}</td><td>{{.Succeeded}}</td><td>{{.Failed}}</td><td>{{.Retrying}}</td><td>{{.Mean}} ms</td></tr>
+{{else}}<tr><td colspan="6">No recorded attempts in this window.</td></tr>{{end}}
+</tbody></table>
+</div>
+</div>
+{{if .MetricDetail}}<section class="panel table">
+<h2 class="table-heading">Attempt history · {{.MetricDetail}}</h2>
+<table><thead><tr><th>Interval start</th><th>Attempts</th><th>Failed</th></tr></thead><tbody>
+{{range .MetricHistory}}<tr><td>{{stamp .At}}</td><td><meter min="0" max="{{$.MetricPeak}}" value="{{.Attempts}}" aria-label="{{.Attempts}} attempts"></meter> {{.Attempts}}</td><td>{{.Failed}}</td></tr>{{end}}
+</tbody></table></section>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "batches"}}{{template "start" .}}
+<form action="/current/batches"><label>Batch name or ID <input name="q" type="search" value="{{.BatchNameQuery}}"></label><button>Search</button></form>
+<div class="panel table">
+<table><thead><tr><th>Batch</th><th>Status</th><th>Total</th><th>Pending</th><th>Failed</th><th>Created</th></tr></thead><tbody>
+{{range .Batches}}<tr><td><a href="/current/batches/{{.ID}}">{{if .Name}}{{.Name}}{{else}}Batch{{end}}</a><small>{{.ID}}</small></td><td>
+{{if .CancelledAt}}<span class="badge">Cancelled</span>{{else if .FinishedAt}}<span class="badge completed">Finished</span>{{else}}<span class="badge pending">Pending</span>{{end}}
+</td><td>{{.TotalJobs}}</td><td>{{.PendingJobs}}</td><td>{{.FailedJobs}}</td><td>{{.CreatedAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</td></tr>
+{{else}}<tr><td colspan="6">No batches found.</td></tr>{{end}}
+</tbody></table>
+</div>
+{{if .BatchNext}}<nav class="pagination"><a href="{{.BatchNext}}" rel="next">Older batches →</a></nav>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "schedule"}}{{template "start" .}}
+<div class="panel table">
+<table><thead><tr><th>Task</th><th>Frequency</th><th>Next run</th><th>Overlap lock</th></tr></thead><tbody>
+{{range .Schedule}}<tr><td>{{.Name}}</td><td><code>{{.Cron}}</code>{{if .Repeat}}<small>Every {{.Repeat}} when due</small>{{end}}</td><td>{{if .Next.IsZero}}—{{else}}{{.Next.UTC.Format "Jan 02, 15:04:05 UTC"}}{{end}}</td><td>{{if .Locked}}Held{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="4">No scheduled tasks registered.</td></tr>{{end}}
+</tbody></table>
+</div>
+{{template "end" .}}{{end}}
+{{define "architecture"}}{{template "start" .}}
+{{if .ControlNotice}}<p role="status">{{.ControlNotice}}</p>{{end}}
+{{if .TopologyNotice}}<p role="status">{{.TopologyNotice}}</p>{{end}}
+{{range .Topology}}<section class="panel table">
+<h2 class="table-heading">{{.Name}} {{if .Host}}<small>· {{.Host}}</small>{{end}} {{if .State}}<span class="badge">{{.State}}</span>{{end}}</h2>
+<table><thead><tr><th>Queue / connection</th><th>Jobs</th><th>Ready</th><th>Reporting workers</th><th>Oldest ready</th><th>Est. clear time</th>{{if $.ControlToken}}<th>Controls</th>{{end}}</tr></thead>
+{{range .Pools}}<tbody>
+{{if .Name}}<tr><th colspan="{{if $.ControlToken}}7{{else}}6{{end}}">{{.Name}} · {{.Min}}–{{.Max}} workers
+{{if .Known}} · target {{.Workers}} · {{.State}}{{end}}{{if gt (len .Queues) 1}} · shared across queues{{end}}{{if .Group}} · {{.Group}} cap {{.GroupLimit}}{{end}}</th></tr>{{end}}
+{{range .Routes}}<tr><td><a href="/current/monitoring?connection={{.Connection}}&amp;queue={{.Queue}}">{{.Queue}}</a><small>{{.Connection}}</small></td>
+<td>{{range .Jobs}}<span class="badge">{{.}}</span> {{end}}
+{{if .Defaults}}<small>Job defaults on this connection</small>{{range .Defaults}}<span class="badge">{{.}}</span> {{end}}{{end}}
+{{if not (or .Jobs .Defaults)}}<span class="muted">No routing declared</span>{{end}}</td>
+<td>{{if .Known}}{{.Sizes.Pending}}{{else}}—{{end}}</td><td>{{.Workers}}</td><td>{{if .Age}}{{.Age}}{{else}}—{{end}}</td><td>{{if .Estimate}}{{.Estimate}}{{else}}—{{end}}</td>
+{{if $.ControlToken}}<td>{{if .Controllable}}<form method="post" action="/current/queues/control" class="queue-controls">
+<input type="hidden" name="_token" value="{{$.ControlToken}}"><input type="hidden" name="connection" value="{{.Connection}}"><input type="hidden" name="queue" value="{{.Queue}}">
+<button type="submit" name="action" value="pause">Pause</button><button type="submit" name="action" value="continue">Continue</button></form>{{else}}—{{end}}</td>{{end}}
+</tr>{{end}}</tbody>{{end}}</table></section>
+{{else}}<p>No queue routes configured.</p>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "batch"}}{{template "start" .}}
+{{with .Batch}}
+<p class="identity">{{.ID}}</p>
+<section class="panel content">
+<h2>Progress</h2>
+{{if $.CancelBatchToken}}<form method="post" action="/current/batches/{{.ID}}/cancel">
+<input type="hidden" name="_token" value="{{$.CancelBatchToken}}"><label><span><input required type="checkbox"> Cancel pending batch work</span></label>
+<button type="submit">Cancel batch</button></form>{{end}}
+{{with $.BatchRetry}}<form method="post" action="/current/batches/{{$.Batch.ID}}/retry">
+<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
+<button type="submit">Retry failed members</button></form>{{end}}
+{{if $.BatchPassToken}}
+{{if $.BatchRetried}}<p role="status">{{$.BatchRetried}} requeued · {{$.BatchSkipped}} skipped{{if $.BatchInterrupted}} · Retry pass paused{{end}}</p>{{end}}
+<form action="/current/batches/{{.ID}}/pass" method="post">
+<input type="hidden" name="_token" value="{{$.BatchPassToken}}">
+{{if $.BatchPass}}<input type="hidden" name="pass" value="{{$.BatchPass}}"><button>Continue retry pass</button>
+{{else}}<button name="scope" value="all">Start full retry pass</button>{{end}}</form>{{end}}
+<p>{{.ProcessedJobs}} / {{.TotalJobs}} jobs processed · {{.FailedJobs}} failed</p>
+<progress value="{{.Progress}}" max="100" aria-label="Batch progress">{{.Progress}}%</progress>
+<p class="muted">Created {{.CreatedAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</p>
+{{if .CancelledAt}}<p>Cancelled {{.CancelledAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</p>{{end}}
+{{if .FinishedAt}}<p>Finished {{.FinishedAt.UTC.Format "Jan 02, 15:04:05 UTC"}}</p>{{end}}
+</section>
+{{end}}
+{{if .BatchMembers}}<section class="panel table"><h2 class="table-heading">Batch members</h2>
+{{if .BatchPassToken}}<form id="retry-selected" method="post" action="/current/batches/{{.Batch.ID}}/pass" class="content">
+<input type="hidden" name="_token" value="{{.BatchPassToken}}"><button name="scope" value="selected">Retry selected</button></form>{{end}}
+<table><thead><tr><th>Job ID</th><th>Status</th>{{if .BatchPassToken}}<th>Retry</th>{{end}}</tr></thead><tbody>
+{{range .BatchMembers}}<tr><td><a href="/current/jobs/{{.JobID}}">{{.JobID}}</a></td><td><span class="badge {{.Status}}">{{.Status}}</span></td>
+{{if $.BatchPassToken}}<td>{{if eq .Status "failed"}}<input form="retry-selected" name="job[]" type="checkbox" aria-label="Select job {{.JobID}}" value="{{.JobID}}">{{end}}</td>{{end}}</tr>{{end}}
+</tbody></table></section>{{end}}
+{{if .MemberNext}}<nav class="pagination"><a href="{{.MemberNext}}" rel="next">More members →</a></nav>{{end}}
+{{template "end" .}}{{end}}
+{{define "activity-nav"}}
+<nav class="subnav" aria-label="{{.ActivityArea}}">
+{{if eq .ActivityArea "Webhooks"}}<a href="/current/webhooks/dashboard" {{if eq .Direction "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+<a href="/current/webhooks" {{if eq .Direction "incoming"}}aria-current="page"{{end}}>Incoming</a>
+<a href="/current/webhooks?direction=outgoing" {{if eq .Direction "outgoing"}}aria-current="page"{{end}}>Outgoing</a>
+{{else}}<a href="/current/broadcasts/dashboard" {{if eq .Direction "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+<a href="/current/broadcasts" {{if eq .Direction "broadcast"}}aria-current="page"{{end}}>Submissions</a>
+<a href="/current/broadcasts?direction=authorization" {{if eq .Direction "broadcast-auth"}}aria-current="page"{{end}}>Authorization failures</a>{{end}}
+</nav>{{end}}
+{{define "activity-dashboard"}}{{template "start" .}}{{template "activity-nav" .}}
+<dl class="summary-cards">{{range .ActivityCategories}}
+<div><dt><a href="{{.URL}}">{{.Label}}</a></dt><dd>{{.Total}}</dd><small>{{.Failure}} failures · Last 24 hours</small></div>
+{{end}}</dl>
+<section class="panel table"><h2 class="table-heading">Last 24 hours</h2>
+<table><thead><tr><th>Hour</th><th>Observed</th><th>Failures</th></tr></thead><tbody>
+{{range .MetricHistory}}<tr><td>{{stamp .At}}</td><td><meter min="0" max="{{$.MetricPeak}}" value="{{.Attempts}}" aria-label="{{.Attempts}} observations"></meter> {{.Attempts}}</td><td>{{.Failed}}</td></tr>{{end}}
+</tbody></table></section>
+{{template "end" .}}{{end}}
+{{define "activity"}}{{template "start" .}}{{template "activity-nav" .}}
+{{with .ActivityTotals}}<dl class="summary-cards"><div><dt>Observed</dt><dd>{{.Total}}</dd></div>
+<div><dt>Failures</dt><dd>{{.Failure}}</dd></div></dl>{{end}}
+<form {{if eq .Title "Webhooks"}}action="/current/webhooks"{{else}}action="/current/broadcasts"{{end}}>
+{{if eq .Direction "outgoing"}}<input type="hidden" name="direction" value="outgoing">{{end}}
+{{if eq .Direction "broadcast-auth"}}<input type="hidden" name="direction" value="authorization">{{end}}
+{{if .ActivityGroup}}<input type="hidden" name="group" value="{{.ActivityGroup}}">{{end}}
+{{if .ActivityJob}}<input type="hidden" name="job" value="{{.ActivityJob}}">{{end}}
+<label>Search <input type="search" name="q" value="{{.ActivityQuery}}" placeholder="Event or destination"></label>
+<label>Outcome <select name="outcome"><option value="">Any</option>
+<option value="failed" {{if eq .ActivityOutcome "failed"}}selected{{end}}>Failed</option>
+<option value="success" {{if eq .ActivityOutcome "success"}}selected{{end}}>Successful</option></select></label>
+<label>Observed <select name="window"><option value="7d">Last 7 days</option>
+<option value="24h" {{if eq .ActivityWindow "24h"}}selected{{end}}>Last 24 hours</option></select></label>
+<button type="submit">Filter</button>
+</form>
+<div class="panel table">
+<table><thead><tr><th>Event</th><th>Outcome</th><th>Duration</th><th>Observed</th><th>Related job</th></tr></thead><tbody>
+{{range .Activity}}<tr>
+<td><a href="{{.URL}}">{{.Label}}</a>{{if .Group}}<small>{{if eq $.Direction "incoming"}}<a href="/current/webhooks?group={{.Group}}">Related attempts</a>{{end}}
+{{if eq $.Direction "outgoing"}}<a href="/current/webhooks?direction=outgoing&amp;group={{.Group}}">Related attempts</a>{{end}}</small>{{end}}</td>
+<td>{{if .Status}}<span class="badge {{if ge .Status 400}}failed{{end}}">{{.Status}}</span>{{else}}{{.Result}}{{end}}</td>
+<td>{{.Duration}} ms</td><td>{{stamp .Observed}}</td><td>{{if .JobID}}<a href="/current/jobs/{{.JobID}}">{{.JobID}}</a>{{else}}—{{end}}</td>
+</tr>{{else}}<tr><td colspan="5">No observations found.</td></tr>{{end}}
+</tbody></table>
+</div>
+{{template "end" .}}{{end}}
+{{define "pending"}}{{template "start" .}}
+<div class="panel table">
+<table><thead><tr><th>Job</th><th>Queue</th><th>Enqueue observed</th><th>Scheduled availability</th></tr></thead><tbody>
+{{range .Pending}}<tr><td>{{.Name}}<small>{{.ID}}</small></td><td>{{.Queue}}<small>{{.Connection}}</small></td>
+<td>{{stamp .Observed}}</td><td>{{stamp .Available}}</td></tr>
+{{else}}<tr><td colspan="4">No pending enqueue observations.</td></tr>{{end}}
+</tbody></table>
+</div>
+<p class="muted">Enqueues without a later observation. For broker counts, see Dashboard.</p>
+{{template "end" .}}{{end}}
+{{define "supervisor"}}{{template "start" .}}
+{{with .Supervisor}}
+<section class="panel table"><h2 class="table-heading">{{.Instance}} <span class="badge">{{.State}}</span></h2>
+<table><thead><tr><th>Pool</th><th>Queues</th><th>State</th><th>Desired workers</th><th>Worker range</th>{{if $.SupervisorToken}}<th>Controls</th>{{end}}</tr></thead><tbody>
+{{$owner := .Owner}}{{range .Pools}}<tr><td>{{.Name}}</td><td>{{range .Queues}}<span class="badge">{{.}}</span> {{end}}</td><td>{{.State}}</td><td>{{.Workers}}</td><td>{{.Min}}–{{.Max}}</td>{{if $.SupervisorToken}}<td><form class="queue-controls" action="/current/supervisors/control" method="post">
+<input name="_token" type="hidden" value="{{$.SupervisorToken}}"><input name="pool" type="hidden" value="{{.Name}}"><input name="owner" type="hidden" value="{{$owner}}">
+<button name="action" value="pause">Pause</button><button name="action" value="resume">Resume</button><button name="action" value="restart">Restart</button></form></td>{{end}}</tr>{{end}}
+</tbody></table>
+{{if and $.SupervisorToken (or (eq .State "running") (eq .State "paused"))}}
+<details class="content"><summary>Stop supervisor</summary><form action="/current/supervisors/control" method="post">
+<input name="_token" type="hidden" value="{{$.SupervisorToken}}"><input name="owner" type="hidden" value="{{.Owner}}">
+<label>Type {{.Instance}} to confirm <input name="confirm" required autocomplete="off"></label>
+<button name="action" value="stop">Stop supervisor</button></form></details>{{end}}
+</section>{{else}}{{if not .FleetConfigured}}<p>No supervisor snapshot is available.</p>{{end}}{{end}}
+{{if .FleetUnavailable}}<p role="status">The shared supervisor registry is unavailable.</p>{{end}}
+{{if .FleetPartial}}<p role="status">The registry returned a partial list of supervisors.</p>{{end}}
+{{range $node := .Fleet}}
+<section class="panel table"><h2 class="table-heading">{{.Host}} / {{.Health.Instance}} <span class="badge">{{.Health.State}}</span></h2>
+{{$active := and $.SupervisorToken $.FleetControl .Controllable}}
+<table><thead><tr><th>Pool</th><th>Queues</th><th>State</th><th>Desired workers</th><th>Worker range</th>{{if $active}}<th>Controls</th>{{end}}</tr></thead><tbody>
+{{range .Health.Pools}}<tr><td>{{.Name}}</td><td>{{range .Queues}}<span class="badge">{{.}}</span> {{end}}</td><td>{{if eq $node.Health.State "stale"}}Unknown{{else}}{{.State}}{{end}}</td><td>{{if eq $node.Health.State "stale"}}—{{else}}{{.Workers}}{{end}}</td><td>{{.Min}}–{{.Max}}</td>
+{{if $active}}<td><form class="queue-controls" action="/current/supervisors/control" method="post">
+<input name="_token" type="hidden" value="{{$.SupervisorToken}}"><input name="pool" type="hidden" value="{{.Name}}">
+<input name="target" type="hidden" value="{{$node.Target}}"><input name="owner" type="hidden" value="{{$node.Health.Owner}}">
+<button name="action" value="pause">Pause</button><button name="action" value="resume">Resume</button><button name="action" value="restart">Restart</button>
+</form></td>{{end}}</tr>{{end}}</tbody></table>
+{{if $active}}<details class="content"><summary>Stop supervisor</summary><form action="/current/supervisors/control" method="post">
+<input name="_token" type="hidden" value="{{$.SupervisorToken}}"><input name="target" type="hidden" value="{{.Target}}">
+<input name="owner" type="hidden" value="{{.Health.Owner}}">
+<label>Type {{.Target}} to confirm <input name="confirm" required autocomplete="off"></label>
+<button name="action" value="stop">Stop supervisor</button></form></details>{{end}}
+</section>
+{{else}}{{if and .FleetConfigured (not .FleetUnavailable)}}<p>No other supervisors are reporting.</p>{{end}}{{end}}
+{{template "end" .}}{{end}}
+{{define "activity-detail"}}{{template "start" .}}
+{{with .ActivityDetail}}<section class="panel content">
+<p class="identity">{{.Kind}} · {{.ID}} · {{stamp .Observed}}</p>
+<p><strong>{{if .Status}}HTTP {{.Status}}{{else}}{{.Result}}{{end}}</strong> · {{.Duration}} ms</p>
+{{if .JobID}}<p><a href="/current/jobs/{{.JobID}}">Related job</a></p>{{end}}
+</section>
+<form action="{{.URL}}"><label>Compare against observation <input name="compare" type="number" min="1" required></label><button type="submit">Compare</button></form>
+<div class="context">
+<section class="panel content"><h2>Observation {{.ID}}</h2>{{if or .Snapshot .Metadata}}
+{{if .Snapshot}}<h3>Payload</h3><pre>{{.Snapshot}}</pre>{{end}}
+{{if .Metadata}}<h3>Metadata</h3><pre>{{.Metadata}}</pre>{{end}}
+{{else}}<p>Context unavailable.</p>{{end}}</section>
+{{with $.ActivityCompare}}<section class="panel content"><h2>Observation {{.ID}}</h2>
+<p>{{if .Status}}HTTP {{.Status}}{{else}}{{.Result}}{{end}} · {{.Duration}} ms</p>
+{{if or .Snapshot .Metadata}}
+{{if .Snapshot}}<h3>Payload</h3><pre>{{.Snapshot}}</pre>{{end}}
+{{if .Metadata}}<h3>Metadata</h3><pre>{{.Metadata}}</pre>{{end}}
+{{else}}<p>Context unavailable.</p>{{end}}</section>{{end}}
+</div>{{end}}
+{{template "end" .}}{{end}}
+{{define "telemetry"}}{{template "start" .}}
+{{with .Telemetry}}<dl class="summary-cards">
+<div><dt>Collector lease</dt><dd>{{if .Collector}}Active{{else}}Absent{{end}}</dd></div>
+<div><dt>Pending packets</dt><dd>{{.Pending}}</dd></div>
+<div><dt>Accepted observations</dt><dd>{{.Accepted}}</dd></div>
+<div><dt>Processed observations</dt><dd>{{.Processed}}</dd></div>
+<div><dt>Dropped observations</dt><dd>{{.Dropped}}</dd></div>
+<div><dt>Rejected records</dt><dd>{{.Rejected}}</dd></div>
+</dl>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "monitored"}}{{template "start" .}}
+<nav class="subnav"><a href="/current/monitoring">Monitoring</a></nav>
+{{if .MonitorToken}}
+<form method="post" action="/current/monitoring/tags">
+<input name="_token" type="hidden" value="{{.MonitorToken}}">
+<label>Tag <input name="tag" maxlength="100" required></label>
+<label>Retention days <input name="days" type="number" min="7" max="30" value="14" required></label>
+<button name="action" value="watch">Watch tag</button></form>{{end}}
+<div class="panel table"><table><thead><tr><th>Tag</th><th>Watching since</th><th>Retention</th>{{if .MonitorToken}}<th>Actions</th>{{end}}</tr></thead><tbody>
+{{range .MonitorTags}}<tr><td><a href="/current/monitoring/tags?tag={{.Tag}}">{{.Tag}}</a></td>
+<td>{{stamp .Since}}</td><td>{{.Days}} days</td>{{if $.MonitorToken}}
+<td><form method="post" action="/current/monitoring/tags" class="queue-controls">
+<input name="_token" type="hidden" value="{{$.MonitorToken}}"><input name="tag" type="hidden" value="{{.Tag}}">
+<button name="action" value="unwatch">Stop watching</button></form></td>{{end}}</tr>
+{{else}}<tr><td colspan="{{if .MonitorToken}}4{{else}}3{{end}}">No tags being watched.</td></tr>{{end}}</tbody></table></div>
+{{if .MonitorTag}}<section class="panel table"><h2 class="table-heading">{{.MonitorTag}}</h2>
+<nav class="subnav"><a href="/current/monitoring/tags?tag={{.MonitorTag}}" {{if not .MonitorFailed}}aria-current="page"{{end}}>All retained attempts</a>
+<a href="/current/monitoring/tags?tag={{.MonitorTag}}&amp;failed=1" {{if .MonitorFailed}}aria-current="page"{{end}}>Failures</a></nav>
+<table><thead><tr><th>Job</th><th>Queue</th><th>Outcome</th><th>Observed</th></tr></thead><tbody>
+{{range .Attempts}}<tr><td><a href="/current/jobs/{{.JobID}}?attempt={{.ID}}">{{.Name}}</a></td><td>{{.Queue}}</td>
+<td><span class="badge {{.Outcome}}">{{.Outcome}}</span></td><td>{{stamp .Observed}}</td></tr>
+{{else}}<tr><td colspan="4">No retained attempts.</td></tr>{{end}}</tbody></table></section>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "maintenance"}}{{template "start" .}}
+{{if .ControlNotice}}<p role="status">{{.ControlNotice}}</p>{{end}}
+<div class="panel table"><table><thead><tr><th>Queue</th><th>Clear queue</th></tr></thead><tbody>
+{{range .MaintenanceRoutes}}<tr><td>{{.Connection}}:{{.Queue}}</td><td>
+<form class="queue-controls" method="post" action="/current/maintenance">
+<input name="_token" type="hidden" value="{{$.MaintenanceToken}}"><input name="connection" type="hidden" value="{{.Connection}}"><input name="queue" type="hidden" value="{{.Queue}}">
+<label>Type {{.Connection}}:{{.Queue}} to confirm <input name="confirm" required autocomplete="off"></label>
+<input name="operation" type="hidden" value="{{.Operation}}"><button name="action" value="clear">Clear waiting jobs</button>{{if .Redis}}<button name="action" value="resume-clear">Resume clear</button>{{end}}
+</form>
+{{if not .Redis}}<details {{if .PendingClear}}open{{end}}><summary>Resume SQL clear</summary>
+<form class="queue-controls" method="post" action="/current/maintenance">
+<input name="_token" type="hidden" value="{{$.MaintenanceToken}}"><input name="connection" type="hidden" value="{{.Connection}}"><input name="queue" type="hidden" value="{{.Queue}}">
+<label>Operation ID <input name="operation" value="{{.PendingClear}}" pattern="[A-Z2-7]{26}" maxlength="26" required></label>
+<label>Type {{.Connection}}:{{.Queue}} to confirm <input name="confirm" required autocomplete="off"></label>
+<button name="action" value="resume-clear">Resume clear</button></form></details>{{end}}</td></tr>{{else}}<tr><td colspan="2">No supported queue routes.</td></tr>{{end}}
+</tbody></table></div>
+<section class="panel content"><h2>Prune Laravel records</h2>
+<form method="post" action="/current/maintenance">
+<input name="_token" type="hidden" value="{{.MaintenanceToken}}">
+<label>Records <select name="action">
+<option value="failed">Failed jobs (failed)</option><option value="batches">Finished batches (batches)</option>
+<option value="batches-cancelled">Cancelled batches (batches-cancelled)</option>
+<option value="batches-unfinished">Unfinished batches (batches-unfinished)</option>
+</select></label>
+<label>Older than (days) <input name="days" type="number" value="7" min="1" max="90" required></label>
+<label>Type the action in parentheses <input name="confirm" autocomplete="off" required></label>
+<button type="submit">Prune records</button>
+</form></section>
+<section class="panel content"><h2>Reset Current metrics</h2>
+<form method="post" action="/current/maintenance">
+<input name="_token" type="hidden" value="{{.MaintenanceToken}}"><input name="action" type="hidden" value="metrics">
+<label>Type metrics to confirm <input name="confirm" autocomplete="off" required></label>
+<button type="submit">Reset metrics</button>
+</form></section>
+{{template "end" .}}{{end}}

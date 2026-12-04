@@ -70,6 +70,10 @@ All screenshots use synthetic demo data.
 
 </details>
 
+## Using Laravel Go?
+
+[Current for Laravel Go](current-go/README.md) is a standalone Go module with its own setup and release tags.
+
 ## Get started with Horizon
 
 For an application already using Horizon:
