@@ -96,6 +96,7 @@ type page struct {
 	RetryStatus                                                                              string
 	Running                                                                                  *attempt
 	Queues                                                                                   []queueSample
+	WorkerState                                                                              workerStatus
 	Workers                                                                                  []workerSample
 	Open                                                                                     []openAttempt
 	Metrics                                                                                  []metricRow

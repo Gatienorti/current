@@ -1,7 +1,9 @@
 {{define "start"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Current</title><link rel="stylesheet" href="/current/style.css"><script src="/current/refresh.js" defer></script></head>
-<body><aside class="sidebar"><a class="brand" href="/current/dashboard">current</a>
+<body><aside class="sidebar"><a class="brand" href="/current/dashboard"><svg class="brand-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M26 6H16a10 10 0 0 0 0 20h10M26 13H16a3 3 0 0 0 0 6h10"/>
+</svg>Current</a>
 <nav aria-label="Queue and job pages">
 <a href="/current/dashboard" {{if eq .Title "Dashboard"}}aria-current="page"{{end}}>Dashboard</a>
 <a href="/current/monitoring" {{if eq .Title "Monitoring"}}aria-current="page"{{end}}>Monitoring</a>
@@ -36,17 +38,15 @@
 {{define "end"}}</main></div></body></html>{{end}}
 {{define "jobs"}}{{template "start" .}}
 {{if and .MonitoredEnabled (eq .Title "Monitoring")}}<nav class="subnav"><a href="/current/monitoring/tags">Monitored tags</a></nav>{{end}}
-<form action="{{.Filters.Path}}" class="filters">
+<form action="{{.Filters.Path}}" class="filters panel content">
+<div class="filter-bar">
 <label>Queue <input name="queue" value="{{.Filters.Queue}}" placeholder="Any queue" maxlength="3232"></label>
 <label>Job <input name="job" value="{{.Filters.JobName}}" placeholder="Exact job name" maxlength="200"></label>
-<label>Observed <select name="window">
-{{range .Windows}}<option value="{{.Value}}" {{if eq $.Filters.Window .Value}}selected{{end}}>{{.Label}}</option>{{end}}
-</select></label>
-<button type="submit">Filter</button><a class="reset" href="{{.Filters.Path}}">Clear</a>
-<details class="more-filters" {{if or .Filters.From .Filters.To .Filters.Query .Filters.Connection .Filters.Tag .Filters.JobID .Filters.Failure (and .Filters.Outcome (not .Filters.Fixed))}}open{{end}}>
+{{template "dateRange" .}}
+<button class="primary" type="submit">Apply filters</button><a class="reset" href="{{.Filters.Path}}">Clear</a>
+</div>
+<details class="more-filters" {{if or .Filters.Query .Filters.Connection .Filters.Tag .Filters.JobID .Filters.Failure (and .Filters.Outcome (not .Filters.Fixed))}}open{{end}}>
 <summary>More filters</summary><div class="filter-fields">
-<label>From (UTC) <input type="datetime-local" name="from" value="{{.Filters.From}}"></label>
-<label>To (UTC) <input type="datetime-local" name="to" value="{{.Filters.To}}"></label>
 <label>Search <input name="q" type="search" value="{{.Filters.Query}}" placeholder="Job name, ID or queue" maxlength="200"></label>
 <label>Connection <input name="connection" value="{{.Filters.Connection}}" placeholder="Any connection" maxlength="100"></label>
 <label>Job ID <input name="job_id" value="{{.Filters.JobID}}" placeholder="Exact job ID" maxlength="100"></label>
@@ -67,24 +67,75 @@
 {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Older jobs →</a>{{end}}
 </nav>{{end}}
 {{template "end" .}}{{end}}
+{{define "dateRange"}}
+<div class="date-range" data-date-range>
+<div data-range-fallback class="range-fallback">
+<label>Date range <select name="window">
+{{range .Windows}}<option value="{{.Value}}" {{if eq $.Filters.Window .Value}}selected{{end}}>{{.Label}}</option>{{end}}
+</select></label>
+<details {{if or .Filters.From .Filters.To}}open{{end}}><summary>Custom UTC range</summary>
+<label>From UTC <input type="datetime-local" name="from" value="{{.Filters.From}}"></label>
+<label>To UTC <input type="datetime-local" name="to" value="{{.Filters.To}}"></label></details>
+</div>
+<div data-range-ui hidden>
+<span class="field-label" id="date-range-label">Date range</span>
+<button class="range-trigger" type="button" data-range-open aria-haspopup="dialog" aria-labelledby="date-range-label date-range-value"><span id="date-range-value"></span><span class="chevron" aria-hidden="true"></span></button>
+<dialog class="range-dialog" aria-labelledby="range-heading">
+<div class="range-header"><h2 id="range-heading">Date range <small>UTC</small></h2><button type="button" data-range-close aria-label="Close date range">×</button></div>
+<div class="range-body">
+<div class="range-presets" aria-label="Quick ranges">
+{{range .Windows}}<button type="button" data-window="{{.Value}}">{{.Label}}</button>{{end}}
+</div>
+<div class="range-calendar">
+<div class="month-bar"><button type="button" data-month="-1" aria-label="Previous month">‹</button><strong data-month-label aria-live="polite"></strong><button type="button" data-month="1" aria-label="Next month">›</button></div>
+<div class="weekdays" aria-hidden="true"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>
+<div class="calendar-days" aria-label="Calendar days"></div>
+<div class="range-times">
+<label>Start time <input type="time" data-start-time value="00:00"></label>
+<label>End time <input type="time" data-end-time value="23:59"></label>
+</div>
+</div></div>
+<div class="range-footer"><span data-range-preview aria-live="polite">Select a start and end date.</span><button type="button" class="primary" data-range-apply disabled>Apply range</button></div>
+</dialog>
+</div></div>
+{{end}}
 {{define "job"}}{{template "start" .}}
 <div id="current-live" {{if and .RetryStatus (not .Live)}}data-refresh-done{{end}}>
-{{with index .Attempts 0}}<p class="identity"><span class="badge {{.Outcome}}">{{.Outcome}}</span> {{.JobID}} · {{.Connection}} / {{.Queue}}</p>{{end}}
+<div class="job-meta">{{with index .Attempts 0}}<p class="identity"><span class="badge {{.Outcome}}">{{.Outcome}}</span> {{.JobID}} · {{.Connection}} / {{.Queue}}</p>{{end}}
+{{if not .Live}}{{with .Retry}}<form method="post" action="/current/jobs/{{.JobID}}/retry">
+<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
+<button class="primary" type="submit">Retry job</button></form>{{end}}{{end}}</div>
 {{if .RetryStatus}}<p role="status">{{.RetryStatus}}</p>{{end}}
 {{with .Running}}<section class="panel content"><h2>Attempt {{.Number}} {{if eq .Outcome "reserved"}}reserved{{else}}in progress{{end}}</h2>
 {{if .Steps}}{{template "executionMap" .}}{{else}}<p>Waiting for recorded steps.</p>{{end}}</section>{{end}}
-{{if not .Live}}{{with .Retry}}<form method="post" action="/current/jobs/{{.JobID}}/retry">
-<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
-<button type="submit">Retry job</button></form>{{end}}
-{{with .Forget}}<details class="panel"><summary>Forget failed record</summary><div class="content">
-<form method="post" action="/current/jobs/{{.JobID}}/forget">
-<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
-<button type="submit">Remove failed record</button></form></div></details>{{end}}
-{{if .ForgetToken}}{{with index .Attempts 0}}{{if eq .Outcome "failed"}}<details class="panel"><summary>Forget Current history</summary><div class="content">
-<form method="post" action="/current/jobs/{{.JobID}}/forget">
-<input type="hidden" name="_token" value="{{$.ForgetToken}}"><input type="hidden" name="history" value="{{.ID}}">
-<label><span><input required type="checkbox"> Remove captured attempts and steps</span></label>
-<button type="submit">Forget history only</button></form></div></details>{{end}}{{end}}{{end}}{{end}}
+<h2>Attempt history</h2>
+{{range $attempt := .Attempts}}<details class="panel attempt" id="attempt-{{.ID}}" {{if eq .ID $.SelectedAttempt}}data-selected-attempt open{{end}}>
+<summary><strong>Attempt {{.Number}}</strong> <span class="badge {{.Outcome}}">{{.Outcome}}</span> <span class="muted">{{.Duration}} ms · {{stamp .Observed}}</span></summary>
+<div class="content">
+{{if .Failure}}<section class="failure-banner" aria-label="Failure location"><h3>Failure location</h3><p><code>{{.Failure}}</code></p>
+{{if .ProviderStatus}}<p>Provider response · HTTP {{.ProviderStatus}}</p>{{end}}
+{{if .Frames}}<details><summary>Stack locations</summary><ol>{{range .Frames}}<li><code>{{.}}</code></li>{{end}}</ol></details>{{end}}
+{{ $failed := errorStep .Steps }}{{if ge $failed 0}}{{$step := index .Steps $failed}}
+<p><code>{{$step.Source}}</code></p>
+<a href="#attempt-{{$attempt.ID}}-step-{{$failed}}">Jump to observed error step</a>
+{{end}}</section>{{end}}
+{{if .Steps}}{{template "executionMap" .}}
+<h3>Execution steps</h3>
+{{range $j, $step := .Steps}}<details class="step-detail" id="attempt-{{$attempt.ID}}-step-{{$j}}" {{if ne .Outcome "completed"}}open{{end}}>
+<summary>{{.Name}} <span class="muted">{{.Outcome}} · {{.Duration}} ms</span></summary><p>Observed at <code>{{.Source}}</code></p></details>{{end}}
+{{end}}
+<div class="context">
+<section aria-label="Attempt timeline"><details class="settings"><summary>Attempt timeline</summary>
+{{if .Started}}<p>Start observed <time>{{stamp .Started}}</time></p>{{end}}
+<p>Finish observed <time>{{stamp .Observed}}</time></p></details></section>
+
+</div>
+{{if .Tags}}<p>{{range .Tags}}<a class="badge" href="/current/monitoring?tag={{.}}">{{.}}</a> {{end}}</p>{{end}}
+{{if .Settings}}<details class="settings"><summary>Execution settings</summary><pre>{{.Settings}}</pre></details>{{end}}
+{{if or .Args .Metadata}}<details class="settings" open><summary>Args and metadata</summary><div class="context">
+{{if .Args}}<section><h3>Args</h3><pre>{{.Args}}</pre></section>{{end}}
+{{if .Metadata}}<section><h3>Metadata</h3><pre>{{.Metadata}}</pre></section>{{end}}
+</div></details>{{end}}</div></details>{{end}}
 {{if .DebugPrompt}}<details class="panel debug-prompt"><summary>Debug with AI</summary>
 <div class="content"><label>Failure prompt <textarea rows="8" readonly>{{.DebugPrompt}}</textarea></label>
 <button type="button" data-copy-prompt>Copy prompt</button><span role="status" data-copy-status></span></div></details>{{end}}
@@ -98,33 +149,16 @@
 <span class="timeline-track" aria-hidden="true"><span class="timeline-bar {{.Outcome}}"></span></span>
 <time>{{stamp .Observed}}</time>
 </li>{{end}}</ol></div></details>{{end}}
-<h2>Attempt history</h2>
-{{range $attempt := .Attempts}}<details class="panel attempt" id="attempt-{{.ID}}" {{if eq .ID $.SelectedAttempt}}data-selected-attempt open{{end}}>
-<summary><strong>Attempt {{.Number}}</strong> <span class="badge {{.Outcome}}">{{.Outcome}}</span> <span class="muted">{{.Duration}} ms · {{stamp .Observed}}</span></summary>
-<div class="content">
-{{if .Steps}}{{template "executionMap" .}}
-<h3>Execution steps</h3>
-{{range $j, $step := .Steps}}<details class="step-detail" id="attempt-{{$attempt.ID}}-step-{{$j}}" {{if ne .Outcome "completed"}}open{{end}}>
-<summary>{{.Name}} <span class="muted">{{.Outcome}} · {{.Duration}} ms</span></summary><p>Observed at <code>{{.Source}}</code></p></details>{{end}}
-{{end}}
-<div class="context">
-<section aria-label="Attempt timeline"><details class="settings"><summary>Attempt timeline</summary>
-{{if .Started}}<p>Start observed <time>{{stamp .Started}}</time></p>{{end}}
-<p>Finish observed <time>{{stamp .Observed}}</time></p></details></section>
-{{if .Failure}}<section aria-label="Failure location"><h3>Failure location</h3><p><code>{{.Failure}}</code></p>
-{{if .ProviderStatus}}<p>Provider response · HTTP {{.ProviderStatus}}</p>{{end}}
-{{if .Frames}}<details><summary>Stack locations</summary><ol>{{range .Frames}}<li><code>{{.}}</code></li>{{end}}</ol></details>{{end}}
-{{ $failed := errorStep .Steps }}{{if ge $failed 0}}{{$step := index .Steps $failed}}
-<p><code>{{$step.Source}}</code></p>
-<a href="#attempt-{{$attempt.ID}}-step-{{$failed}}">Jump to observed error step</a>
-{{end}}</section>{{end}}
-</div>
-{{if .Tags}}<p>{{range .Tags}}<a class="badge" href="/current/monitoring?tag={{.}}">{{.}}</a> {{end}}</p>{{end}}
-{{if .Settings}}<details class="settings"><summary>Execution settings</summary><pre>{{.Settings}}</pre></details>{{end}}
-{{if or .Args .Metadata}}<details class="settings" open><summary>Args and metadata</summary><div class="context">
-{{if .Args}}<section><h3>Args</h3><pre>{{.Args}}</pre></section>{{end}}
-{{if .Metadata}}<section><h3>Metadata</h3><pre>{{.Metadata}}</pre></section>{{end}}
-</div></details>{{end}}</div></details>{{end}}
+{{if not .Live}}
+{{with .Forget}}<details class="panel"><summary>Forget failed record</summary><div class="content">
+<form method="post" action="/current/jobs/{{.JobID}}/forget">
+<input type="hidden" name="_token" value="{{.Token}}"><input type="hidden" name="failure" value="{{.Fingerprint}}">
+<button type="submit">Remove failed record</button></form></div></details>{{end}}
+{{if .ForgetToken}}{{with index .Attempts 0}}{{if eq .Outcome "failed"}}<details class="panel"><summary>Forget Current history</summary><div class="content">
+<form method="post" action="/current/jobs/{{.JobID}}/forget">
+<input type="hidden" name="_token" value="{{$.ForgetToken}}"><input type="hidden" name="history" value="{{.ID}}">
+<label><span><input required type="checkbox"> Remove captured attempts and steps</span></label>
+<button type="submit">Forget history only</button></form></div></details>{{end}}{{end}}{{end}}{{end}}
 {{if .SourceOutline}}<details class="panel" open><summary>Source outline</summary>
 <div class="content"><p class="muted">Calls in the job’s Handle method. This outline includes calls that may never run.</p>
 <ol>{{range .SourceOutline}}<li><code>{{.Name}}()</code> <small>Line {{.Line}}</small></li>{{end}}</ol></div></details>{{end}}
@@ -155,6 +189,10 @@
 {{template "end" .}}{{end}}
 {{define "dashboard"}}{{template "start" .}}
 <div id="current-live">
+<section class="worker-status" aria-label="Queue worker status">
+<div class="worker-indicator {{.WorkerState.Tone}}" aria-hidden="true"></div>
+<div><h2>{{.WorkerState.Label}}</h2><p>{{.WorkerState.Detail}}</p></div>
+</section>
 {{with .Summary}}<dl class="summary-cards">
 <div><dt>Completed past minute</dt><dd>{{.CompletedMinute}}</dd></div>
 <div><dt>Completed past hour</dt><dd>{{.CompletedHour}}</dd></div>

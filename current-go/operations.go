@@ -157,7 +157,30 @@ func (d *Dashboard) dashboard(r *web.Request) *web.Response {
 		}
 		samples = append(samples, item)
 	}
-	return d.render("dashboard", page{Title: "Dashboard", Live: true, Queues: samples, Workers: workers, Summary: totals})
+	return d.render("dashboard", page{Title: "Dashboard", Live: true, Queues: samples, Workers: workers, WorkerState: d.workerStatus(workers), Summary: totals})
+}
+
+type workerStatus struct {
+	Label, Detail, Tone string
+}
+
+func (d *Dashboard) workerStatus(workers []workerSample) workerStatus {
+	if len(workers) > 0 {
+		return workerStatus{"Workers active", "Worker heartbeats received in the last 35 seconds.", "online"}
+	}
+	if supervisor := d.options.Supervisor; supervisor != nil && d.options.SupervisorRegistry == nil {
+		if health, err := supervisor.health(); err == nil {
+			switch health.State {
+			case "stopped":
+				return workerStatus{"Supervisor stopped", "No recent worker heartbeats.", "offline"}
+			case "paused":
+				return workerStatus{"Supervisor paused", "No recent worker heartbeats.", "waiting"}
+			case "failed":
+				return workerStatus{"Supervisor failed", "No recent worker heartbeats.", "offline"}
+			}
+		}
+	}
+	return workerStatus{"No recent worker heartbeat", "No worker has reported in the last 35 seconds.", "waiting"}
 }
 
 func sortedRoutes[V any](routes map[QueueRoute]V, preferred string) []QueueRoute {

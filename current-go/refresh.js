@@ -189,3 +189,141 @@ function initializeTimelines(root) {
 }
 initializeTimelines(document);
 document.addEventListener('current:refreshed', event => initializeTimelines(event.target));
+
+(() => {
+    const picker = document.querySelector('[data-date-range]');
+    if (!picker || typeof HTMLDialogElement === 'undefined' || typeof HTMLDialogElement.prototype.showModal !== 'function') return;
+    const form = picker.closest('form');
+    const dialog = picker.querySelector('dialog');
+    const trigger = picker.querySelector('[data-range-open]');
+    const grid = dialog.querySelector('.calendar-days');
+    const monthLabel = dialog.querySelector('[data-month-label]');
+    const preview = dialog.querySelector('[data-range-preview]');
+    const apply = dialog.querySelector('[data-range-apply]');
+    const windowInput = form.elements.window;
+    const startInput = form.elements.from;
+    const endInput = form.elements.to;
+    const startTime = dialog.querySelector('[data-start-time]');
+    const endTime = dialog.querySelector('[data-end-time]');
+    const monthFormat = new Intl.DateTimeFormat(undefined, {timeZone:'UTC', month:'long', year:'numeric'});
+    const dayFormat = new Intl.DateTimeFormat(undefined, {timeZone:'UTC', month:'short', day:'numeric', year:'numeric'});
+    const dayKey = day => day.toISOString().slice(0, 10);
+    const midnight = key => new Date(key + 'T00:00:00Z');
+    const displayDay = key => key ? dayFormat.format(midnight(key)) : '…';
+    const today = dayKey(new Date());
+    let start, end, month, dayInFocus;
+
+    function setValidity() {
+        const first = start && start + 'T' + startTime.value;
+        const last = end && end + 'T' + endTime.value;
+        const valid = first && last && startTime.value && endTime.value && first <= last;
+        apply.disabled = !valid;
+        preview.textContent = !start ? 'Select a start and end date.' :
+            !end ? displayDay(start) + ' · Choose an end date' :
+            !valid ? 'End time must be at or after the start time.' :
+            displayDay(start) + ' – ' + displayDay(end);
+        return valid;
+    }
+
+    function render() {
+        monthLabel.textContent = monthFormat.format(month);
+        const offset = (month.getUTCDay() + 6) % 7;
+        const lastDay = new Date(month);
+        lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+        const limit = lastDay.getUTCDate();
+        grid.replaceChildren();
+        for (let day = 0; day < offset; day++) grid.append(document.createElement('span'));
+        for (let day = 1; day <= limit; day++) {
+            const date = new Date(month);
+            date.setUTCDate(day);
+            const key = dayKey(date);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = day;
+            button.dataset.day = key;
+            button.tabIndex = key === dayInFocus ? 0 : -1;
+            button.setAttribute('aria-label', displayDay(key));
+            if (key === today) button.setAttribute('aria-current', 'date');
+            if (key === start || key === end) button.setAttribute('aria-pressed', 'true');
+            if (start && end && key > start && key < end) button.className = 'in-range';
+            grid.append(button);
+        }
+        setValidity();
+    }
+
+    function showDay(key, focus = false) {
+        const day = midnight(key);
+        dayInFocus = key;
+        month = day;
+        month.setUTCDate(1);
+        render();
+        if (focus) grid.querySelector('[data-day="' + key + '"]').focus();
+    }
+
+    const currentFrom = startInput.value.slice(0, 10);
+    const currentTo = endInput.value.slice(0, 10);
+    trigger.querySelector('#date-range-value').textContent = currentFrom || currentTo ?
+        displayDay(currentFrom) + ' – ' + displayDay(currentTo) : windowInput.selectedOptions[0].textContent;
+    picker.querySelector('[data-range-fallback]').hidden = true;
+    picker.querySelector('[data-range-ui]').hidden = false;
+
+    trigger.addEventListener('click', () => {
+        start = currentFrom;
+        end = currentTo;
+        startTime.value = startInput.value.slice(11) || '00:00';
+        endTime.value = endInput.value.slice(11) || '23:59';
+        for (const preset of dialog.querySelectorAll('[data-window]')) {
+            preset.setAttribute('aria-pressed', String(!start && !end && preset.dataset.window === windowInput.value));
+        }
+        showDay(start || end || today);
+        dialog.showModal();
+    });
+    dialog.querySelector('[data-range-close]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (button?.dataset.window) {
+            windowInput.value = button.dataset.window;
+            startInput.value = endInput.value = '';
+            form.requestSubmit();
+        } else if (button?.dataset.month) {
+            const next = new Date(month);
+            next.setUTCMonth(next.getUTCMonth() + Number(button.dataset.month));
+            showDay(dayKey(next));
+        } else if (button?.dataset.day) {
+            const day = button.dataset.day;
+            if (!start || end) {
+                start = day;
+                end = '';
+            } else if (day < start) {
+                end = start;
+                start = day;
+            } else {
+                end = day;
+            }
+            for (const preset of dialog.querySelectorAll('[data-window]')) preset.setAttribute('aria-pressed', 'false');
+            showDay(day, true);
+        }
+    });
+    grid.addEventListener('keydown', event => {
+        const offset = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-7, ArrowDown:7}[event.key];
+        if (!offset || !event.target.dataset.day) return;
+        event.preventDefault();
+        const day = midnight(event.target.dataset.day);
+        day.setUTCDate(day.getUTCDate() + offset);
+        showDay(dayKey(day), true);
+    });
+    dialog.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.type === 'time') {
+            event.preventDefault();
+            apply.click();
+        }
+    });
+    startTime.addEventListener('input', setValidity);
+    endTime.addEventListener('input', setValidity);
+    apply.addEventListener('click', () => {
+        if (!setValidity()) return;
+        startInput.value = start + 'T' + startTime.value;
+        endInput.value = end + 'T' + endTime.value;
+        form.requestSubmit();
+    });
+})();
