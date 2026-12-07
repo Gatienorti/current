@@ -1,0 +1,115 @@
+name: Current for Laravel Go
+on:
+  pull_request:
+    paths: ['current-go/**', '.github/workflows/current-go.yml', '.github/scripts/verify-current-go-install.sh']
+  push:
+    branches: [main]
+    paths: ['current-go/**', '.github/workflows/current-go.yml', '.github/scripts/verify-current-go-install.sh']
+    tags: ['current-go/v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go tests with SQL and Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: current-go
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379/tcp']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: current-ci-only
+          POSTGRES_DB: current_queue_parity_test
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: current-ci-only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: current_queue_parity_test
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: current-ci-only
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: current_queue_parity_test
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd "mariadb-admin ping -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: current-go/go.mod
+          cache-dependency-path: current-go/go.sum
+      - name: Verify module, build, and vet
+        run: |
+          go mod verify
+          go mod tidy -diff
+          go build ./...
+          go vet ./...
+          node --check refresh.js
+      - name: Create dedicated batch retry and history test databases
+        run: |
+          docker exec -e PGPASSWORD=current-ci-only ${{ job.services.postgres.id }} psql -U postgres \
+            -c 'CREATE DATABASE current_retry_test' -c 'CREATE DATABASE current_history_test'
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pcurrent-ci-only \
+            -e 'CREATE DATABASE current_retry_test; CREATE DATABASE current_history_test;'
+          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pcurrent-ci-only \
+            -e 'CREATE DATABASE current_retry_test; CREATE DATABASE current_history_test;'
+      - name: Test the Go flow with race detection
+        env:
+          CURRENT_TEST_QUEUE_PARITY_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/4
+          CURRENT_TEST_QUEUE_PARITY_POSTGRES_URL: postgres://postgres:current-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/current_queue_parity_test?sslmode=disable
+          CURRENT_TEST_QUEUE_PARITY_MYSQL_URL: mysql://root:current-ci-only@127.0.0.1:${{ job.services.mysql.ports['3306'] }}/current_queue_parity_test
+          CURRENT_TEST_QUEUE_PARITY_MARIADB_URL: mysql://root:current-ci-only@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/current_queue_parity_test
+          CURRENT_TEST_EMPTY_POSTGRES_URL: postgres://postgres:current-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/current_retry_test?sslmode=disable
+          CURRENT_TEST_EMPTY_MYSQL_URL: mysql://root:current-ci-only@127.0.0.1:${{ job.services.mysql.ports['3306'] }}/current_retry_test
+          CURRENT_TEST_EMPTY_MARIADB_URL: mysql://root:current-ci-only@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/current_retry_test
+          CURRENT_TEST_HISTORY_POSTGRES_DSN: postgres://postgres:current-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/current_history_test?sslmode=disable
+          CURRENT_TEST_HISTORY_MYSQL_DSN: root:current-ci-only@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/current_history_test
+          CURRENT_TEST_HISTORY_MARIADB_DSN: root:current-ci-only@tcp(127.0.0.1:${{ job.services.mariadb.ports['3306'] }})/current_history_test
+        run: go test -count=1 -race ./...
+
+  install:
+    name: Install from a Go tag in a clean module
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: current-go/go.mod
+          cache-dependency-path: current-go/go.sum
+      - name: Check nested Go module release tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            sh .github/scripts/verify-current-go-install.sh "$GITHUB_REF_NAME"
+          else
+            sh .github/scripts/verify-current-go-install.sh local
+          fi
